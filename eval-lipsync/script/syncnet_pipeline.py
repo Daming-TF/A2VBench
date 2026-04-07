@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from glob import glob
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
+import pdb
 
 import cv2
 import ffmpeg
@@ -47,6 +48,7 @@ class PipelineConfig:
     # Tools
     ffmpeg_bin: str = "ffmpeg"  # assumes ffmpeg in $PATH
     audio_sample_rate: int = 16000  # resample rate for speech
+    verbose: bool = False  # suppress intermediate logs by default
 
     @classmethod
     def from_dict(cls, d: Dict[str, Any]):
@@ -87,7 +89,7 @@ class SyncNetPipeline:
         model = S()
         model.load_state_dict(torch.load(path, map_location=self.device))
         model.eval()
-        return SyncNetInstance(net=model, device=self.device)
+        return SyncNetInstance(net=model, device=self.device, verbose=self.cfg.verbose)
 
     # ---------------------------- helpers ---------------------------------- #
     @staticmethod
@@ -168,12 +170,16 @@ class SyncNetPipeline:
         subprocess.call(
             f'{cfg.ffmpeg_bin} -y -i "{audio_wav}" -ss {ss:.3f} -to {to:.3f} "{slice_wav}"',
             shell=True,
+            stdout=(None if cfg.verbose else subprocess.DEVNULL),
+            stderr=(None if cfg.verbose else subprocess.DEVNULL),
         )
 
         final_avi = f"{base}.avi"
         subprocess.call(
             f'{cfg.ffmpeg_bin} -y -i "{tmp_avi}" -i "{slice_wav}" -c:v copy -c:a copy "{final_avi}"',
             shell=True,
+            stdout=(None if cfg.verbose else subprocess.DEVNULL),
+            stderr=(None if cfg.verbose else subprocess.DEVNULL),
         )
         os.remove(tmp_avi)
         return final_avi
@@ -192,13 +198,16 @@ class SyncNetPipeline:
             work.mkdir(parents=True, exist_ok=True)
 
         try:
+            if not cfg.verbose:
+                logging.getLogger("scenedetect").setLevel(logging.ERROR)
+
             # 1) Convert video to constant-fps AVI
             avi = work / "video.avi"
             (
                 ffmpeg.input(video_path)
                 .output(str(avi), **{"q:v": 2}, r=cfg.frame_rate, **{"async": 1})
                 .overwrite_output()
-                .run()
+                .run(quiet=not cfg.verbose)
             )
 
             # 2) Extract frames
@@ -208,7 +217,7 @@ class SyncNetPipeline:
                 ffmpeg.input(str(avi))
                 .output(str(frames_dir / "%06d.jpg"), **{"q:v": 2}, f="image2", threads=1)
                 .overwrite_output()
-                .run()
+                .run(quiet=not cfg.verbose)
             )
             frames = sorted(glob(str(frames_dir / "*.jpg")))
 
@@ -218,7 +227,7 @@ class SyncNetPipeline:
                 ffmpeg.input(audio_path)
                 .output(str(audio_wav), ac=1, ar=cfg.audio_sample_rate, format="wav")
                 .overwrite_output()
-                .run()
+                .run(quiet=not cfg.verbose)
             )
 
             # 4) Face detection
@@ -294,7 +303,7 @@ class SyncNetPipeline:
                     ffmpeg.input(cp)
                     .output(str(frames_dir / "%06d.jpg"), f="image2", threads=1)
                     .overwrite_output()
-                    .run()
+                    .run(quiet=not cfg.verbose)
                 )
                 
                 # Extract audio
@@ -309,7 +318,7 @@ class SyncNetPipeline:
                         af="aresample=async=1",
                     )
                     .overwrite_output()
-                    .run()
+                    .run(quiet=not cfg.verbose)
                 )
 
                 opt = Opt()

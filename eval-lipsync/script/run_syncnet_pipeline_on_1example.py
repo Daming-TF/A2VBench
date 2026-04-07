@@ -1,7 +1,7 @@
 from syncnet_pipeline import SyncNetPipeline   # file you just saved
 import logging
 logging.basicConfig(
-    level=logging.INFO,  # Change to DEBUG if you want more detail
+    level=logging.WARNING,  # Set to INFO/DEBUG when you need internals
     format="%(asctime)s [%(levelname)s] %(message)s"
 )
 

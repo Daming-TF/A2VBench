@@ -4,6 +4,7 @@ import os
 import subprocess
 import time
 
+import pdb
 import cv2
 import numpy
 import python_speech_features
@@ -43,10 +44,12 @@ class SyncNetInstance(torch.nn.Module):
         device: str = "cuda",
         dropout: float = 0,
         num_layers_in_fc_layers: int = 1024,
+        verbose: bool = False,
     ):
         super(SyncNetInstance, self).__init__()
         self.__S__ = net
         self.device = device
+        self.verbose = verbose
 
     def evaluate(self, opt):
         self.__S__.to(self.device)
@@ -86,10 +89,11 @@ class SyncNetInstance(torch.nn.Module):
         # ========== ==========
 
         if (float(len(audio)) / 16000) != (float(len(images)) / 25):
-            print(
-                "WARNING: Audio (%.4fs) and video (%.4fs) lengths are different."
-                % (float(len(audio)) / 16000, float(len(images)) / 25)
-            )
+            if self.verbose:
+                print(
+                    "WARNING: Audio (%.4fs) and video (%.4fs) lengths are different."
+                    % (float(len(audio)) / 16000, float(len(images)) / 25)
+                )
 
         min_length = min(len(images), math.floor(len(audio) / 640))
 
@@ -119,16 +123,17 @@ class SyncNetInstance(torch.nn.Module):
             cc_out = self.__S__.forward_aud(cc_in)
             cc_feat.append(cc_out.data.cpu())
 
-        im_feat = torch.cat(im_feat, 0)
-        cc_feat = torch.cat(cc_feat, 0)
+        im_feat = torch.cat(im_feat, 0)     # {f, 1024}
+        cc_feat = torch.cat(cc_feat, 0)     # {f, 1024}
 
         # ========== ==========
         # Compute offset
         # ========== ==========
 
-        print("Compute time %.3f sec." % (time.time() - tS))
+        if self.verbose:
+            print("Compute time %.3f sec." % (time.time() - tS))
 
-        dists = calc_pdist(im_feat, cc_feat, vshift=opt.vshift)
+        dists = calc_pdist(im_feat, cc_feat, vshift=opt.vshift)     # list of {31}, len = f
         mdist = torch.mean(torch.stack(dists, 1), 1)
 
         minval, minidx = torch.min(mdist, 0)
@@ -141,13 +146,14 @@ class SyncNetInstance(torch.nn.Module):
         fconf = torch.median(mdist).numpy() - fdist
         fconfm = signal.medfilt(fconf, kernel_size=9)
 
-        numpy.set_printoptions(formatter={"float": "{: 0.3f}".format})
-        print("Framewise conf: ")
-        print(fconfm)
-        print(
-            "AV offset: \t%d \nMin dist: \t%.3f\nConfidence: \t%.3f"
-            % (offset, minval, conf)
-        )
+        if self.verbose:
+            numpy.set_printoptions(formatter={"float": "{: 0.3f}".format})
+            print("Framewise conf: ")
+            print(fconfm)
+            print(
+                "AV offset: \t%d \nMin dist: \t%.3f\nConfidence: \t%.3f"
+                % (offset, minval, conf)
+            )
 
         # dists_npy = numpy.array([dist.numpy() for dist in dists])
         # return offset.numpy(), conf.numpy(), minval.numpy()
